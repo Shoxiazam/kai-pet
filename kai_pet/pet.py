@@ -1789,8 +1789,8 @@ class Pet(QWidget):
         c, g = self._cursor(), self.geometry()
         look = look_at(c.x() - g.center().x(), c.y() - g.center().y(), self.cfg.look_radius_px, self.size_px / 2,
                        self.shown)
-        if look:
-            return look
+        if look and (not self.music or look == "curious"):
+            return look                        # под музыку танцует, а не следит за курсором (если он не на Кае)
         if self.music:
             return self.dance_style if self._has(self.dance_style) else "groove"
         if self._idle_s() > self.cfg.sleep_after_min * 60:

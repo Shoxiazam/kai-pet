@@ -165,8 +165,11 @@ def test_program_in_front_sets_mood(pet, monkeypatch):
 
 def test_cursor_and_sleep(pet, monkeypatch):
     c = pet.geometry().center()
-    monkeypatch.setattr(pet, "_cursor", lambda: QPoint(c.x() - 400, c.y()))
-    assert pet.current() == "look_a08"                           # обзор широкий: замечает курсор и за 400 px
+    monkeypatch.setattr(pet, "_cursor", lambda: QPoint(c.x() - 250, c.y()))
+    assert pet.current() == "look_a08"
+    pet.music = True
+    assert pet.current() in pet_module.DANCES                    # под музыку танцует, а не смотрит на курсор
+    pet.music = False
     pet._tick()
     assert pet._pix is not None and pet.shown == "look_a08"     # кадр взгляда нашёлся
     monkeypatch.setattr(pet, "_cursor", lambda: QPoint(-5000, -5000))
@@ -283,14 +286,14 @@ def test_broken_state_file_is_ignored(tmp_path, monkeypatch):
 def test_look_holds_direction_at_sector_borders():
     """Курсор у границы двух направлений: Кай не дёргается туда-сюда, держит прежний взгляд."""
     import math
-    r = 700
+    r = 380
     edge = math.tau / 32                                   # ровно между look_a00 и look_a01
-    x, y = 500 * math.cos(edge + 0.01), 500 * math.sin(edge + 0.01)
+    x, y = 300 * math.cos(edge + 0.01), 300 * math.sin(edge + 0.01)
     assert look_at(x, y, r, 75) == "look_a01"              # без памяти — ближайший сектор
     assert look_at(x, y, r, 75, prev="look_a00") == "look_a00"   # с памятью — держит прежний
-    assert look_at(0, 500, r, 75, prev="look_a00") == "look_a04"  # далеко ушёл — поворачивается
-    assert look_at(740, 0, r, 75, prev="look_a00") == "look_a00"  # чуть за радиусом — ещё смотрит
-    assert look_at(740, 0, r, 75) is None
+    assert look_at(0, 300, r, 75, prev="look_a00") == "look_a04"  # далеко ушёл — поворачивается
+    assert look_at(400, 0, r, 75, prev="look_a00") == "look_a00"  # чуть за радиусом — ещё смотрит
+    assert look_at(400, 0, r, 75) is None
 
 
 def test_mood_drifts_by_itself(pet, monkeypatch):
