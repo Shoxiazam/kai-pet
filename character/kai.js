@@ -4,8 +4,8 @@
 
 // ── Палитра: единственное место, где заданы цвета. В браузере их можно переопределить CSS-переменными --kai-*.
 const PALETTE = {
-  main:   '#A7A2A0', // мягкий тёплый серый: шерсть
-  cream:  '#F5EFE6', // кремовый: мордочка, грудка, кончик хвоста
+  main:   '#B3ACA8', // мягкий тёплый серый: шерсть (пастельнее — милее)
+  cream:  '#FFF6EC', // кремовый: мордочка, грудка, кончик хвоста
   ink:    '#3B3330', // тёмный графит: контуры и глаза
   accent: '#F2A65A', // янтарный: кончики ушей, сияние
   blush:  '#F6A9A0', // розовый: щёки, ушки, носик, язычок
@@ -53,7 +53,7 @@ const lookId = l => {
 };
 
 const SIZE = 256;      // единый холст для всех кадров
-const OUT = 5;         // толщина контура
+const OUT = 4.6;       // толщина контура: тоньше и мягче
 const TAU = Math.PI * 2;
 
 const col = k => `var(--kai-${k},${PALETTE[k]})`;
@@ -61,6 +61,9 @@ const f = n => Math.round(n * 100) / 100;
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const smooth = u => u * u * (3 - 2 * u);
 const bump = (t, a, b) => (t > a && t < b ? Math.sin(Math.PI * (t - a) / (b - a)) : 0);
+// Смесь двух цветов #rrggbb: контур — тёмный оттенок шерсти, а не почти чёрный (мягче, по-каваии).
+const mix = (a, b, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.substr(i, 2), 16) * (1 - k) +
+  parseInt(b.substr(i, 2), 16) * k).toString(16).padStart(2, '0')).join('');
 
 // ── Скелет: все параметры позы. Числа смешиваются линейно, строки переключаются на середине.
 const BASE = {
@@ -72,7 +75,7 @@ const BASE = {
   openL: 1, openR: 1, eyeScale: 1, sparkle: 0,
   browL: 0, browR: 0, browLY: 0, browRY: 0,  // брови: + внутренний край вниз (хмурится), − вверх (беспокойство)
   mouth: 'smile', mouthOpen: 0,              // smile | grin | o | tongue | flat | frown | wavy | pout
-  blush: 0.5, spark: 0.5, sparkRot: 0,      // румянец, яркость и поворот лучистого мотива
+  blush: 0.62, spark: 0.5, sparkRot: 0,      // румянец, яркость и поворот лучистого мотива
   armL: 6, armR: 6, step: 0,                 // лапки: 0 вниз, + наружу/вверх, − к груди; шаг −1..1
   heart: 0, thumbL: 0, thumbR: 0,            // жесты: сердечко в лапках, большой палец вверх (0 — нет)
   treat: 0,                                  // печенька в лапках (0 — нет, 1 — целая)
@@ -189,11 +192,12 @@ function hold(side) {
 
 // ── Анимации: имя → кадры, fps, состояние по умолчанию, функция (поза, t∈[0,1)) → поза.
 const ANIMS = {
-  idle: { ru: 'Спокойное ожидание', frames: 48, fps: 24, state: 'neutral', fn: (p, t) => {
-    const b = Math.sin(TAU * t);
-    p.sy *= 1 + 0.02 * b; p.sx *= 1 - 0.012 * b;
-    p.tail += 5 * Math.sin(TAU * t); p.earR += 5 * bump(t, 0.3, 0.4);
-    blink(p, t, 0.72, 0.8);
+  idle: { ru: 'Спокойное ожидание', frames: 96, fps: 24, state: 'neutral', fn: (p, t) => {
+    const b = Math.sin(2 * TAU * t);                       // два вдоха за 4 секунды
+    p.sy *= 1 + 0.022 * b; p.sx *= 1 - 0.013 * b; p.y -= 0.6 * (1 + b);
+    p.tail += 6 * Math.sin(TAU * t);
+    p.earR += 6 * bump(t, 0.3, 0.36); p.earL += 5 * bump(t, 0.56, 0.61);
+    blink(p, t, 0.70, 0.74); blink(p, t, 0.78, 0.82);       // двойное моргание — живее
     return p;
   } },
   runLeft:  { ru: 'Бег влево',  frames: 12, fps: 20, state: 'neutral', fn: run(1) },
@@ -367,6 +371,39 @@ const ANIMS = {
     p.y -= 5 * Math.abs(c); p.rot += 5 * s; p.tilt -= 5 * s;
     return p;
   } },
+  twist: { ru: 'Твист', frames: 24, fps: 24, state: 'neutral', fn: (p, t) => {
+    const s = Math.sin(TAU * t), c = Math.cos(TAU * t);
+    Object.assign(p, { eyeL: 'happy', eyeR: 'happy', mouth: 'grin', mouthOpen: 0.4, blush: 0.75,
+      armL: 40 + 30 * s, armR: 40 - 30 * s, step: c });
+    p.rot += 10 * s; p.sx *= 1 - 0.04 * Math.abs(c); p.tilt -= 6 * s; p.tail += 12 * s;
+    return p;
+  } },
+  jelly: { ru: 'Желейка', frames: 20, fps: 24, state: 'neutral', fn: (p, t) => {
+    const s = Math.sin(TAU * t), up = Math.max(0, s);
+    Object.assign(p, { eyeL: 'happy', eyeR: 'happy', mouth: 'smile', blush: 0.8, armL: 30 + 24 * up, armR: 30 + 24 * up });
+    p.sy *= 1 + 0.1 * s; p.sx *= 1 - 0.07 * s; p.y -= 7 * up; p.earL -= 6 * s; p.earR -= 6 * s; p.tail += 10 * s;
+    return p;
+  } },
+  pawpump: { ru: 'Лапки вверх', frames: 16, fps: 24, state: 'neutral', fn: (p, t) => {
+    const s = Math.sin(TAU * t);
+    Object.assign(p, { eyeL: 'happy', eyeR: 'happy', mouth: 'grin', mouthOpen: 0.6, blush: 0.85, sparkle: 1,
+      armL: 150 + 25 * s, armR: 150 - 25 * s });
+    p.y -= 4 * Math.abs(s); p.tilt += 4 * s; p.tail += 18; p.curl = 0.9;
+    return p;
+  } },
+  shuffle: { ru: 'Шаффл', frames: 32, fps: 24, state: 'neutral', fn: (p, t) => {
+    const s = Math.sin(TAU * t), h = Math.sin(2 * TAU * t);
+    Object.assign(p, { mouth: 'smile', blush: 0.65, step: s, look: [0.6 * s, 0],
+      armL: 20 + 25 * Math.max(0, h), armR: 20 + 25 * Math.max(0, -h) });
+    p.rot += 4 * s; p.y -= 3 * Math.abs(h); p.tail += 10 * h;
+    return p;
+  } },
+  tailwag: { ru: 'Виляет хвостиком', frames: 48, fps: 24, state: 'neutral', fn: (p, t) => {
+    const s = Math.sin(2 * TAU * t);
+    Object.assign(p, { eyeL: 'happy', eyeR: 'happy', mouth: 'smile', blush: 0.7, curl: 0.9 });
+    p.tail = 20 + 25 * s; p.tilt += 4 * Math.sin(TAU * t); p.earL += 3 * s; p.sy *= 1 + 0.015 * s;
+    return p;
+  } },
   robot: { ru: 'Танец робота', frames: 25, fps: 12, state: 'neutral', fn: (p, t) => {
     // резкие позы; последняя повторяет первую — цикл без шва
     const P = [{ armL: 90, armR: 0, tilt: -8, look: [-0.6, 0] }, { armL: 0, armR: 90, tilt: 8, look: [0.6, 0] },
@@ -515,7 +552,7 @@ function eye(cx, cy, style, open, s, sparkle, dir, ink, cream) {
   if (style === 'happy') return `<path d="M${f(cx - 10 * s)},${f(cy + 4)} Q${f(cx)},${f(cy - 10 * s)} ${f(cx + 10 * s)},${f(cy + 4)}" style="${st}"/>`;
   if (style === 'squeeze') return `<path d="M${f(cx - 7 * dir)},${f(cy - 7)} L${f(cx + 6 * dir)},${f(cy)} L${f(cx - 7 * dir)},${f(cy + 7)}" style="${st}"/>`;
   if (style === 'closed' || open < 0.15) return `<path d="M${f(cx - 10 * s)},${f(cy)} Q${f(cx)},${f(cy + 7 * s)} ${f(cx + 10 * s)},${f(cy)}" style="${st}"/>`;
-  const rx = 12.5 * s, ry = 15 * s * Math.max(1, open), o = Math.min(1, open); // крупные круглые глаза — милее
+  const rx = 14.5 * s, ry = 17.5 * s * Math.max(1, open), o = Math.min(1, open); // крупные круглые глаза — милее
   const lid = cy - ry + 2 * ry * (1 - o); // верхнее веко срезает глаз
   let shape;
   if (o > 0.995) shape = `<ellipse cx="${f(cx)}" cy="${f(cy)}" rx="${f(rx)}" ry="${f(ry)}"/>`;
@@ -525,9 +562,11 @@ function eye(cx, cy, style, open, s, sparkle, dir, ink, cream) {
   }
   const hy = Math.max(cy - 5 * s, lid + 5);
   let hl = '';
-  if (hy < cy + ry - 5) hl += sparkle > 0.5 ? `<path d="${star(cx + 3 * s, hy, 7.5 * s)}"/>` : `<circle cx="${f(cx + 4 * s)}" cy="${f(hy)}" r="${f(4.6 * s)}"/>`;
-  if (o > 0.45) hl += `<circle cx="${f(cx - 4 * s)}" cy="${f(cy + 6.5 * s)}" r="${f(2.2 * s)}"/>`;
-  return `<g style="fill:${ink};stroke:${ink};stroke-width:2;stroke-linejoin:round">${shape}</g><g style="fill:${cream}">${hl}</g>`;
+  if (hy < cy + ry - 5) hl += sparkle > 0.5 ? `<path d="${star(cx + 3 * s, hy, 8.5 * s)}"/>` : `<ellipse cx="${f(cx + 4.5 * s)}" cy="${f(hy)}" rx="${f(5.6 * s)}" ry="${f(5 * s)}"/>`;
+  if (o > 0.45) hl += `<circle cx="${f(cx - 4.5 * s)}" cy="${f(cy + 7 * s)}" r="${f(2.6 * s)}"/>`;
+  if (o > 0.7) hl += `<circle cx="${f(cx + 8 * s)}" cy="${f(cy + 3 * s)}" r="${f(1.3 * s)}"/>`;   // третий блик — «влажный» взгляд
+  const glow = o > 0.6 ? `<ellipse cx="${f(cx)}" cy="${f(cy + 0.42 * ry)}" rx="${f(0.6 * rx)}" ry="${f(0.27 * ry)}" style="fill:${cream};opacity:.2"/>` : '';
+  return `<g style="fill:${ink};stroke:${ink};stroke-width:2;stroke-linejoin:round">${shape}</g>${glow}<g style="fill:${cream}">${hl}</g>`;
 }
 
 function mouth(type, open, ink, blush) {
@@ -563,10 +602,11 @@ function svg(pose, opt = {}) {
   const pal = PALETTES[look.color] || PALETTE;
   const col = k => `var(--kai-${k},${pal[k]})`;   // цвет образа; CSS-переменные --kai-* по-прежнему важнее
   const ink = col('ink'), main = col('main'), cream = col('cream'), acc = col('accent'), blush = col('blush');
-  const outline = w => `fill:none;stroke:${ink};stroke-width:${w};stroke-linecap:round;stroke-linejoin:round`;
-  const fillOut = c => `fill:${c};stroke:${ink};stroke-width:${OUT};stroke-linejoin:round`;
+  const line = `var(--kai-line,${pal.line || mix(pal.main, pal.ink, 0.62)})`;   // мягкий контур тела
+  const outline = w => `fill:none;stroke:${line};stroke-width:${w};stroke-linecap:round;stroke-linejoin:round`;
+  const fillOut = c => `fill:${c};stroke:${line};stroke-width:${OUT};stroke-linejoin:round`;
   const [lx, ly] = p.look;
-  const tilt = `rotate(${f(p.tilt)} 128 160)`;
+  const tilt = `rotate(${f(p.tilt + 6 * lx)} 128 160)`;   // голова чуть наклоняется туда, куда смотрит
 
   const E = EARS[kind];
   const ear = side => {
@@ -591,7 +631,8 @@ function svg(pose, opt = {}) {
   const tail = `<g id="tail" transform="translate(180 208) rotate(${f(-p.tail)})">${tailBody}</g>`;
 
   const body = `<g id="body"><path d="${BODY}" style="${fillOut(main)}"/>` +
-    `<ellipse cx="98" cy="126" rx="17" ry="8" transform="rotate(-32 98 126)" style="fill:${cream};opacity:.35"/>` +
+    `<path d="${BODY}" style="fill:url(#${id}-sheen)"/>` +
+    `<ellipse cx="98" cy="126" rx="17" ry="8" transform="rotate(-32 98 126)" style="fill:${cream};opacity:.45"/>` +
     `<ellipse cx="128" cy="205" rx="34" ry="17" style="fill:${cream}"/></g>`;
 
   const sp = p.spark, L = 8 * (0.6 + 0.5 * sp);
@@ -626,9 +667,9 @@ function svg(pose, opt = {}) {
     `<path d="M-7,1.5 Q0,-1.5 7,1.5" transform="translate(99 ${browY(p.openL, p.browLY)}) rotate(${f(p.browL)})"/>` +
     `<path d="M-7,1.5 Q0,-1.5 7,1.5" transform="translate(157 ${browY(p.openR, p.browRY)}) rotate(${f(-p.browR)})"/></g>`;
 
-  const stripes = kind === 'cat' ? `<g id="stripes" style="fill:none;stroke:${ink};stroke-width:4;stroke-linecap:round;opacity:.3">` +
+  const stripes = kind === 'cat' ? `<g id="stripes" style="fill:none;stroke:${ink};stroke-width:4;stroke-linecap:round;opacity:.2">` +
     `<path d="M117,108 L120,119"/><path d="M128,106 L128,120"/><path d="M139,108 L136,119"/></g>` : '';
-  const whiskers = kind === 'bear' ? '' : `<g id="whiskers" style="fill:none;stroke:${ink};stroke-width:2.2;stroke-linecap:round;opacity:.8">` +
+  const whiskers = kind === 'bear' ? '' : `<g id="whiskers" style="fill:none;stroke:${ink};stroke-width:2;stroke-linecap:round;opacity:.45">` +
     `<path d="M107,167 L80,161"/><path d="M107,172 L79,172"/><path d="M107,177 L81,184"/>` +
     `<path d="M149,167 L176,161"/><path d="M149,172 L177,172"/><path d="M149,177 L175,184"/></g>`;
   const shades = `<g id="acc-sunglasses" style="fill:${ink};fill-opacity:.88;stroke:${ink};stroke-width:3.5">` +
@@ -638,11 +679,12 @@ function svg(pose, opt = {}) {
     `<circle cx="99" cy="151" r="18"/><circle cx="157" cy="151" r="18"/>` +
     `<path d="M117,149 Q128,142 139,149" style="fill:none"/></g>` : '';
 
-  const face = `<g id="face" transform="${tilt} translate(${f(lx * 7)} ${f(ly * 5)})">` + stripes +
+  const face = `<g id="face" transform="${tilt} translate(${f(lx * 11)} ${f(ly * 8 + 3)})">` + stripes +
     `<g id="muzzle" style="fill:${cream}"><ellipse cx="120" cy="170" rx="11" ry="8.5"/><ellipse cx="136" cy="170" rx="11" ry="8.5"/></g>` +
-    `<g id="cheeks" style="fill:${blush};opacity:${f(p.blush)}"><ellipse cx="86" cy="170" rx="9" ry="5.5"/><ellipse cx="170" cy="170" rx="9" ry="5.5"/></g>` +
+    `<g id="cheeks" style="fill:${blush};opacity:${f(p.blush)}"><ellipse cx="88" cy="171" rx="12.5" ry="7"/><ellipse cx="168" cy="171" rx="12.5" ry="7"/></g>` +
+    `<g style="fill:${cream};opacity:${f(0.55 * p.blush)}"><circle cx="84" cy="168" r="1.8"/><circle cx="164" cy="168" r="1.8"/></g>` +
     whiskers +
-    `<g id="eyes" transform="translate(${f(lx * 3)} ${f(ly * 3)})">` +
+    `<g id="eyes" transform="translate(${f(lx * 4.5)} ${f(ly * 4)})">` +
     eye(99, 151, p.eyeL, p.openL, es, p.sparkle, 1, ink, cream) + eye(157, 151, p.eyeR, p.openR, es, p.sparkle, -1, ink, cream) + glasses + '</g>' +
     brows + `<g id="mouth">${mouth(p.mouth, p.mouthOpen, ink, blush)}</g></g>`;
 
@@ -780,10 +822,15 @@ function svg(pose, opt = {}) {
   }
 
   const flip = p.facing < 0 ? 'translate(256 0) scale(-1 1) ' : '';
+  const air = clamp(-p.y / 60, 0, 0.6);
+  const groundShadow = inBed ? '' : `<ellipse cx="128" cy="238" rx="${f(64 * (1 - air))}" ry="${f(7 * (1 - air))}" ` +
+    `style="fill:${ink};opacity:${f(0.12 * (1 - air))}"/>`;
   const T = `${flip}translate(0 ${f(p.y)}) rotate(${f(p.rot)} 128 228) translate(128 228) scale(${f(p.sx)} ${f(p.sy)}) translate(-128 -228)`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE} ${SIZE}" width="${size}" height="${size}">` +
-    `<defs><clipPath id="${id}-ear"><path d="${E.out}"/></clipPath><clipPath id="${id}-body"><path d="${BODY}"/></clipPath></defs>` +
-    `${bedBack}<g id="kai" transform="${T}">${back}${costumeKey ? '' : tail}${costumeKey ? '' : `<g id="ears" transform="${tilt}">${ear(-1)}${ear(1)}</g>`}` +
+    `<defs><clipPath id="${id}-ear"><path d="${E.out}"/></clipPath><clipPath id="${id}-body"><path d="${BODY}"/></clipPath>` +
+    `<radialGradient id="${id}-sheen" cx="38%" cy="28%" r="72%"><stop offset="0" stop-color="#fff" stop-opacity=".34"/>` +
+    `<stop offset=".55" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>` +
+    `${bedBack}${groundShadow}<g id="kai" transform="${T}">${back}${costumeKey ? '' : tail}${costumeKey ? '' : `<g id="ears" transform="${tilt}">${ear(-1)}${ear(1)}</g>`}` +
     `${body}${dressed || cape ? '' : spark}${clothes}${hood}${scarf}${bowtie}${feet}${umbrella}${arm(-1)}${arm(1)}${blanket}${heart}${face}${treat}${costumeKey ? '' : hat}${mine}</g>${bedBase}${zzz}${sign}</svg>`;
 }
 

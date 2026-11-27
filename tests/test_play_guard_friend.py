@@ -1,4 +1,5 @@
 """Мини-игры, Кай-сторож и друг Кая."""
+from kai_pet.pet import NEWEST_ANIM
 import shutil
 import time
 
@@ -125,7 +126,8 @@ def test_guard_by_words(pet, monkeypatch):
 # --- друг ---
 def _fake_friend(monkeypatch, tmp_path):
     folder = tmp_path / "friend-frames"
-    for anim in ("idle", "wave", "jump", "purr", "clap", "eat", "hug", "heart", "holdL", "holdR", "highL", "highR", "laugh"):
+    for anim in ("idle", "wave", "jump", "purr", "clap", "eat", "hug", "heart", "holdL", "holdR", "highL", "highR", "laugh",
+                 NEWEST_ANIM):
         shutil.copytree(ASSETS / "frames" / anim, folder / "frames" / anim)
     shutil.copytree(ASSETS / "look", folder / "look")
     monkeypatch.setattr(friend_module, "friend_dir", lambda root, look_id: folder)

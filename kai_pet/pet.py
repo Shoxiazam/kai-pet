@@ -32,7 +32,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from PySide6.QtCore import (QByteArray, QCoreApplication, QEvent, QPoint, QProcess, QProcessEnvironment, QPropertyAnimation, QRect, QRectF,
+from PySide6.QtCore import (QByteArray, QCoreApplication, QEasingCurve, QEvent, QPoint, QProcess, QProcessEnvironment, QPropertyAnimation, QRect, QRectF,
                             Qt, QTimer, QUrl, Signal)
 from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QFont, QGuiApplication, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
@@ -65,9 +65,10 @@ STYLE_WINDOW = 100      # 10 с громкости — по ним выбира�
 STYLE_EVERY_S = 15      # танец пересматривается не чаще, чтобы не дёргался
 # Настроение музыки → танцы; внутри настроения танцы сменяются, чтобы не надоедало.
 MUSIC_MOODS = {
-    "sad": ("sadsway",), "calm": ("sway", "waltz"), "classical": ("waltz", "sway"),
-    "rock": ("headbang", "airguitar"), "hiphop": ("hiphop", "groove"), "electronic": ("robot", "bounce"),
-    "happy": ("disco", "clapdance", "dance"), "energetic": ("bounce", "disco"), "normal": ("groove", "clapdance", "hiphop"),
+    "sad": ("sadsway",), "calm": ("sway", "waltz", "tailwag"), "classical": ("waltz", "sway"),
+    "rock": ("headbang", "airguitar"), "hiphop": ("hiphop", "groove", "shuffle"), "electronic": ("robot", "bounce", "jelly"),
+    "happy": ("disco", "clapdance", "dance", "jelly", "pawpump"), "energetic": ("bounce", "disco", "twist", "pawpump"),
+    "normal": ("groove", "clapdance", "hiphop", "shuffle", "twist"),
 }
 DANCES = {d for ds in MUSIC_MOODS.values() for d in ds}
 # Слова в названии трека, по порядку: «sad piano» — грустная, а не спокойная.
@@ -84,7 +85,13 @@ _MOOD_WORDS = [
 _MOOD_RX = [(m, re.compile(rx)) for m, rx in _MOOD_WORDS]
 SIGN_RECT = (44, 194, 168, 42)   # где писать на табличке: x, y, ширина, высота в кадре 256 (character/kai.js, SIGN)
 SIGN_MAX = 60
-NEWEST_ANIM = "highR"   # в образе нет этих кадров — нарисован старой версией, перерисовать
+NEWEST_ANIM = "tailwag"  # в образе нет этих кадров — нарисован старой версией, перерисовать
+FADE_S, LOOK_FADE_S = 0.14, 0.09   # мягкий переход между анимациями и между направлениями взгляда
+GLIDE = 0.35                       # за кадр Кай проходит такую долю пути до окна, за которое держится
+# Сам меняет настроение, когда ничего не происходит: (эмоция, вес). Днём после двух — иногда сонный.
+DRIFT_MOODS = (("idle", 5), ("curious", 2), ("playful", 2), ("calm", 2), ("supportive", 1), ("proud", 1),
+               ("inspired", 1))
+DRIFT_EVERY_S = (150, 420)
 WEATHER_EVERY_MS = 30 * 60 * 1000
 RAIN = set(range(51, 68)) | {80, 81, 82, 95, 96, 99}     # коды погоды WMO (Open-Meteo)
 SNOW = set(range(71, 78)) | {85, 86}
@@ -330,6 +337,14 @@ def audio_peak() -> float:
 
 
 _sessions: list = [None, 0.0]             # [(программа, индикатор громкости)], когда собрали
+_ear_pool = __import__("concurrent.futures").futures.ThreadPoolExecutor(1, thread_name_prefix="kai-ear")
+_ear_thread = threading.local()
+_decode_pool = __import__("concurrent.futures").futures.ThreadPoolExecutor(2, thread_name_prefix="kai-frames")
+
+
+def _decode(files: list, px: int) -> list:
+    """PNG → QImage нужного размера. В фоновом потоке: QImage, в отличие от QPixmap, это позволяет."""
+    return [QImage(str(f)).scaled(px, px, Qt.KeepAspectRatio, Qt.SmoothTransformation) for f in files]
 
 
 def audible_apps() -> set[str] | None:
@@ -537,15 +552,23 @@ def background_mood(app: str | None, hour: int, active_s: float, tired_after_s: 
     return "curious" if hour < 11 else "idle"   # утром бодрый и любопытный
 
 
-def look_at(dx: float, dy: float, radius: float, half: float) -> str | None:
-    """Курсор относительно центра Кая → куда смотреть: 16 направлений, близко (n) или далеко (a)."""
+def look_at(dx: float, dy: float, radius: float, half: float, prev: str | None = None) -> str | None:
+    """Курсор относительно центра Кая → куда смотреть: 16 направлений, близко (n) или далеко (a).
+    prev — куда смотрел только что: у границ сектора и круга «близко» он держит прежний взгляд, не дрожит."""
     if abs(dx) <= half and abs(dy) <= half:
         return "curious"                      # курсор на самом Кае
     dist = math.hypot(dx, dy)
-    if dist > radius:
+    was = prev if prev and prev.startswith("look_") and len(prev) == 8 else None
+    if dist > radius * (1.08 if was else 1.0):
         return None
-    i = round(math.atan2(dy, dx) / (math.tau / 16)) % 16   # 0 — вправо, по часовой (y вниз)
-    return f"look_{'n' if dist < radius * 0.4 else 'a'}{i:02d}"
+    pos = math.atan2(dy, dx) / (math.tau / 16)            # 0 — вправо, по часовой (y вниз)
+    i = round(pos) % 16
+    near = 0.4 if not was else (0.47 if was[5] == "n" else 0.35)
+    if was:
+        j = int(was[6:])
+        if abs((pos - j + 8) % 16 - 8) < 0.68:
+            i = j
+    return f"look_{'n' if dist < radius * near else 'a'}{i:02d}"
 
 
 def tempo_bpm(levels, hz: int = 10) -> float | None:
@@ -1084,7 +1107,22 @@ class Pet(QWidget):
         self.dance_style, self.music_mood, self._style_at, self._title = "groove", "normal", 0.0, ""
         self.sign_text = " ".join(str(state.get("sign", "")).split())[:SIGN_MAX]
         self.weather_on = bool(state.get("weather", True))
-        self._apps: set[str] | None = audible_apps()      # кто сейчас звучит (обновляется раз в 2 с)
+        self._apps: set[str] | None = None                # кто сейчас звучит (обновляется раз в 2 с, в фоне)
+        self._ear_busy = False
+        self._files_memo: dict = {}                       # имя анимации → (файлы, fps): диск не читается каждый кадр
+        self._look_cache: dict = {}                       # кадры взгляда: маленькие, нужны часто — не вытесняются
+        self._fade_from, self._fade_at, self._fade_s = None, 0.0, FADE_S
+        self._fade = QTimer(self)
+        self._fade.setTimerType(Qt.PreciseTimer)
+        self._fade.setInterval(16)
+        self._fade.timeout.connect(self._fade_step)
+        self._glide_to: QPoint | None = None
+        self._glide = QTimer(self)
+        self._glide.setTimerType(Qt.PreciseTimer)
+        self._glide.setInterval(16)
+        self._glide.timeout.connect(self._glide_step)
+        self._drift = ("idle", time.monotonic() + random.uniform(*DRIFT_EVERY_S))   # настроение «само по себе»
+        self._decoding: dict = {}                         # набор кадров → задача фонового чтения
         self._media_title = ""                            # последний ролик/трек, который был впереди
         self._pin: dict | None = None                     # окно, за которое Кай держится, и место на нём
         self._pin_hid = False                             # спрятался, потому что окно свернули
@@ -1140,6 +1178,7 @@ class Pet(QWidget):
         self._mark_day()
         self.play("wave")
         self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.PreciseTimer)   # ровные кадры: обычный таймер Windows дрожит на ±15 мс
         self._timer.timeout.connect(self._tick)
         self._timer.start(1000 // 24)
         self._watch = QTimer(self)
@@ -1263,6 +1302,9 @@ class Pet(QWidget):
     def _apply_look(self, look: dict, announce: bool) -> None:
         self.look, self.dir = look, self.look_dir(look)
         self.cache.clear()
+        self._look_cache.clear()
+        self._files_memo.clear()
+        self._decoding.clear()
         self.shown = ""
         if self.dir != self.base:
             os.utime(self.dir)                  # свежий образ не удалится при уборке
@@ -1655,7 +1697,7 @@ class Pet(QWidget):
         try:
             title, process = active_window()
             self._title = title
-            self._apps = audible_apps()
+            self._scan_audio()
             if process.lower() in MEDIA_APPS | MUSIC_APPS:
                 self._media_title = title          # музыка играет и в фоне — помним, что за вкладка
             self.app = app_mood(self.cfg.moods, title, process)
@@ -1706,7 +1748,8 @@ class Pet(QWidget):
         if self.partner_anim and self._has(self.partner_anim):
             return self.partner_anim           # танцует с другом или держит его за лапку
         c, g = self._cursor(), self.geometry()
-        look = look_at(c.x() - g.center().x(), c.y() - g.center().y(), self.cfg.look_radius_px, self.size_px / 2)
+        look = look_at(c.x() - g.center().x(), c.y() - g.center().y(), self.cfg.look_radius_px, self.size_px / 2,
+                       self.shown)
         if look:
             return look
         if self.music:
@@ -1715,19 +1758,32 @@ class Pet(QWidget):
             return "bed" if self._has("bed") else "sleepy"   # уходит спать в кроватку
         hour = datetime.datetime.now().hour
         mood = background_mood(self.app, hour, time.monotonic() - self.session_start, self.cfg.tired_after_min * 60)
+        if mood in ("idle", "curious"):
+            mood = self._drift_mood(hour) or mood
         if self.missing and mood == "idle" and self._has("tired"):
             return "tired"                     # давно не гладили — грустит
         return mood if mood == "idle" or self._has(mood) else "idle"
 
     # --- кадры ---
     def _files(self, name: str) -> tuple[list[Path], int]:
+        hit = self._files_memo.get(name)
+        if hit is None:
+            hit = self._files_memo[name] = self._find_files(name)
+        return hit
+
+    def _find_files(self, name: str) -> tuple[list[Path], int]:
         if name.startswith("look_"):
             file = self.dir / "look" / f"{name[5:]}.png"
             return ([file], 24) if file.is_file() else ([], 24)
         for kind in ("frames", "moods"):
-            files = sorted((self.dir / kind / name).glob("*.png"))
+            folder = self.dir / kind / name
+            files = sorted(folder.glob("*.png"))
             if files:
-                return files, FPS.get(kind, 24)
+                try:                           # у каждой анимации своя скорость (export пишет fps.txt)
+                    fps = int((folder / "fps.txt").read_text().strip())
+                except (OSError, ValueError):
+                    fps = FPS.get(kind, 24)
+                return files, max(4, min(fps, 60))
         return [], 24
 
     def _has(self, name: str) -> bool:
@@ -1741,9 +1797,21 @@ class Pet(QWidget):
     def _frames(self, name: str) -> tuple[list[QPixmap], int]:
         dpr = self.devicePixelRatioF()
         key = (name, dpr)
+        if name.startswith("look_"):             # взгляд за курсором не выталкивает эмоции и танцы из памяти
+            if key not in self._look_cache:
+                files, _ = self._files(name)
+                if not files:
+                    return self._frames("idle")
+                px = round(self.size_px * dpr)
+                pix = QPixmap(str(files[0])).scaled(px, px, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                pix.setDevicePixelRatio(dpr)
+                self._look_cache[key] = ([pix], 24)
+            return self._look_cache[key]
         if key not in self.cache:
             files, fps = self._files(name)
             if not files:
+                if name == "idle":               # даже основных кадров нет (идёт перерисовка) — пустой кадр
+                    return [QPixmap()], 24
                 return self._frames("idle")
             px = round(self.size_px * dpr)   # в настоящих пикселях экрана — без растягивания и мыла
             frames = []
@@ -1758,10 +1826,49 @@ class Pet(QWidget):
             self.cache[key] = self.cache.pop(key)   # только что нужен — в конец очереди на вытеснение
         return self.cache[key]
 
+    def _frames_soon(self, name: str) -> tuple[list[QPixmap], int] | None:
+        """Как _frames, но большой набор не читается в потоке интерфейса: None — ещё грузится в фоне."""
+        if name.startswith("look_") or self._pix is None:
+            return self._frames(name)                # взгляд — одна картинка; самый первый кадр — сразу
+        key = (name, self.devicePixelRatioF())
+        if key in self.cache:
+            return self._frames(name)
+        job = self._decoding.get(key)
+        if job is None:
+            files, _ = self._files(name)
+            if not files:
+                return self._frames(name)            # такого нет — _frames подставит idle
+            self._decoding[key] = _decode_pool.submit(_decode, files, round(self.size_px * key[1]))
+            return None
+        if not job.done():
+            return None
+        del self._decoding[key]
+        try:
+            images = job.result()
+        except Exception as e:                       # файл пропал посреди перерисовки — прочитаем обычным путём
+            log.debug("Кадры «%s» не прочитаны в фоне: %s", name, e)
+            return self._frames(name)
+        frames = []
+        for img in images:
+            pix = QPixmap.fromImage(img)
+            pix.setDevicePixelRatio(key[1])
+            frames.append(pix)
+        while len(self.cache) >= CACHE_MAX:
+            self.cache.pop(next(iter(self.cache)))
+        self.cache[key] = (frames, self._files(name)[1])
+        return self.cache[key]
+
     def _tick(self) -> None:
         self._maybe_chase()
         name = self.current()
+        if name != self.shown and self._frames_soon(name) is None:
+            self._timer.setInterval(16)              # набор читается в фоне — держим кадр и скоро проверим
+            return
         if name != self.shown:
+            if self._pix is not None and self.shown:      # мягкий переход вместо резкой смены картинки
+                self._fade_from, self._fade_at = self._pix, time.monotonic()
+                self._fade_s = LOOK_FADE_S if name.startswith("look_") and self.shown.startswith("look_") else FADE_S
+                self._fade.start()
             self.shown, self.frame = name, 0
         frames, fps = self._frames(name)
         if self.frame >= len(frames):
@@ -1772,10 +1879,56 @@ class Pet(QWidget):
                 self.once = None
                 self.shown = name = self.current()
                 frames, fps = self._frames(name)
-        self._pix = frames[self.frame]
+        pix = frames[self.frame]
         self.frame += 1
         self._timer.setInterval(1000 // fps)
+        if pix is not self._pix:                 # кадр тот же (взгляд — одна картинка) — окно не перерисовываем
+            self._pix = pix
+            self.update()
+
+    def _fade_step(self) -> None:
+        if self._fade_from is None or time.monotonic() - self._fade_at >= self._fade_s:
+            self._fade_from = None
+            self._fade.stop()
         self.update()
+
+    def _scan_audio(self) -> None:
+        """Какие программы звучат — в фоновом потоке: перебор аудиосессий бывает медленным и дёргал бы Кая."""
+        if self._ear_busy:
+            return
+        self._ear_busy = True
+
+        def scan() -> None:
+            try:
+                if not getattr(_ear_thread, "com", False) and sys.platform == "win32":
+                    import comtypes
+                    comtypes.CoInitialize()
+                    _ear_thread.com = True
+                    _sessions[0] = None               # интерфейсы громкости — заново, в этом потоке
+                self._apps = audible_apps()
+            except Exception as e:
+                log.debug("Звук не прочитан: %s", e)
+            finally:
+                self._ear_busy = False
+        _ear_pool.submit(scan)
+
+    def _drift_mood(self, hour: int) -> str | None:
+        """Ничего не происходит — Кай сам иногда меняет настроение, а в игривом может пританцовывать."""
+        now = time.monotonic()
+        mood, until = self._drift
+        if now >= until:
+            pool = list(DRIFT_MOODS) + ([("sleepy", 1)] if hour >= 14 else [])
+            if self.friend >= FRIEND_LEVELS[1]:
+                pool.append(("playful", 2))           # друзья — чаще игривый
+            names = [m for m, _ in pool if m == "idle" or self._has(m)]
+            weights = [w for m, w in pool if m in names]
+            mood = random.choices(names, weights)[0] if names else "idle"
+            self._drift = (mood, now + random.uniform(*DRIFT_EVERY_S))
+            if mood == "playful" and not self.once and self.loop == "idle":
+                little = [d for d in ("tailwag", "jelly", "pawpump") if self._has(d)]
+                if little:
+                    self.play(random.choice(little))   # пританцовывает от хорошего настроения
+        return None if mood == "idle" else mood
 
     def _maybe_chase(self) -> None:
         """Мышкой трясут рядом с Каем — он охотится: подбегает к курсору и прыгает."""
@@ -1805,6 +1958,7 @@ class Pet(QWidget):
         self.play("runRight" if step > 0 else "runLeft")
         self._run = QPropertyAnimation(self, b"pos", self)
         self._run.setDuration(700)
+        self._run.setEasingCurve(QEasingCurve.OutCubic)
         self._run.setEndValue(QPoint(x, self.y()))
         self._run.finished.connect(self._caught)
         self._run.start()
@@ -1827,7 +1981,15 @@ class Pet(QWidget):
             p.rotate(self.angle)
             p.scale(k, k)
             p.translate(-half, -half)
-        p.drawPixmap(0, 0, self._pix)
+        if self._fade_from is not None:
+            k = min(1.0, (time.monotonic() - self._fade_at) / self._fade_s)
+            p.setOpacity(1 - k * k)
+            p.drawPixmap(0, 0, self._fade_from)
+            p.setOpacity(k)
+            p.drawPixmap(0, 0, self._pix)
+            p.setOpacity(1)
+        else:
+            p.drawPixmap(0, 0, self._pix)
         if self.seasonal:
             kind = holiday(datetime.date.today(), self.cfg.birthday)
             if kind:
@@ -2175,7 +2337,30 @@ class Pet(QWidget):
         spot = perch_on(rect, ratio, self.size_px, self._area())
         target = QPoint(*spot) if spot else self._corner()
         if (target - self.pos()).manhattanLength() > 2:
+            self.glide(target)
+
+    def glide(self, target: QPoint) -> None:
+        """Догнать точку плавно (окно тащат, развернули): далёкий прыжок — сразу, иначе скользит."""
+        if (target - self.pos()).manhattanLength() > 600:
+            self._glide.stop()
             self.move(target)
+            return
+        self._glide_to = target
+        if not self._glide.isActive():
+            self._glide.start()
+
+    def _glide_step(self) -> None:
+        t = self._glide_to
+        if t is None or self._press:
+            self._glide.stop()
+            return
+        d = t - self.pos()
+        if d.manhattanLength() <= 1:
+            self.move(t)
+            self._glide.stop()
+            return
+        self.move(self.pos() + QPoint(round(d.x() * GLIDE) or (1 if d.x() > 0 else -1 if d.x() else 0),
+                                      round(d.y() * GLIDE) or (1 if d.y() > 0 else -1 if d.y() else 0)))
 
     def _dropped(self) -> None:
         """Кая отпустили после перетаскивания: у края экрана прилипает и ложится лапками к краю,

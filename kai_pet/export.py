@@ -186,15 +186,16 @@ def _export_once(look: dict, out: Path, custom: dict | None) -> None:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(base64.b64decode(dt.eval(expr)))
 
-        anims = dt.eval("Object.fromEntries(Object.entries(Kai.ANIMS).map(([k, v]) => [k, v.frames]))")
-        for name, frames in anims.items():
+        anims = dt.eval("Object.fromEntries(Object.entries(Kai.ANIMS).map(([k, v]) => [k, [v.frames, v.fps || 24]]))")
+        for name, (frames, fps) in anims.items():
             for i in range(frames):
                 save(f"frames/{name}/{name}_{i:03d}.png", f"grid([Kai.frame(null, {json.dumps(name)}, {i / frames})], 1)")
+            (out / "frames" / name / "fps.txt").write_text(str(fps))   # питомец играет с родной скоростью
         states = [s for s in dt.eval("Object.keys(Kai.STATES)") if s != "neutral"]
         for s in states:
             save(f"states/{s}.png", f"grid([Kai.frame({json.dumps(s)}, 'idle', 0)], 1)")
-            for i in range(24):                                 # живые эмоции: дыхание и моргание
-                save(f"moods/{s}/{s}_{i:03d}.png", f"grid([Kai.frame({json.dumps(s)}, 'idle', {i / 24})], 1)")
+            for i in range(36):                                 # живые эмоции: дыхание и моргание, 3 секунды
+                save(f"moods/{s}/{s}_{i:03d}.png", f"grid([Kai.frame({json.dumps(s)}, 'idle', {i / 36})], 1)")
         for d in dt.eval("Object.keys(Kai.LOOKS)"):
             save(f"look/{d}.png", f"grid([Kai.svg({{ look: Kai.LOOKS.{d} }})], 1)")
     finally:

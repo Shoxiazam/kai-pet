@@ -67,14 +67,15 @@ try {
   const saveDoc = async (name, expr) => { mkdirSync(DOCS, { recursive: true }); writeFileSync(join(DOCS, name), Buffer.from(await ev(expr), 'base64')); };
 
   for (const a in Kai.ANIMS) {
-    const { frames } = Kai.ANIMS[a];
+    const { frames, fps } = Kai.ANIMS[a];
     for (let i = 0; i < frames; i++) await save(`frames/${a}/${a}_${pad(i)}.png`, `grid([Kai.frame(null, ${JSON.stringify(a)}, ${i / frames})], 1)`);
+    writeFileSync(join(OUT, 'frames', a, 'fps.txt'), String(fps || 24));   // питомец играет с родной скоростью
   }
   const states = Object.keys(Kai.STATES).filter(s => s !== 'neutral');
   for (const s of states) await save(`states/${s}.png`, `grid([Kai.frame(${JSON.stringify(s)}, 'idle', 0)], 1)`);
-  // Живые эмоции для питомца: дыхание и моргание поверх каждого состояния, 24 кадра на 12 к/с.
-  for (const s of states) for (let i = 0; i < 24; i++)
-    await save(`moods/${s}/${s}_${pad(i)}.png`, `grid([Kai.frame(${JSON.stringify(s)}, 'idle', ${i / 24})], 1)`);
+  // Живые эмоции для питомца: дыхание и моргание поверх каждого состояния, 36 кадров на 12 к/с (3 секунды).
+  for (const s of states) for (let i = 0; i < 36; i++)
+    await save(`moods/${s}/${s}_${pad(i)}.png`, `grid([Kai.frame(${JSON.stringify(s)}, 'idle', ${i / 36})], 1)`);
   for (const d in Kai.LOOKS) await save(`look/${d}.png`, `grid([Kai.svg({ look: Kai.LOOKS.${d} })], 1)`);
   if (!LOOK) {
     const statesGrid = `${JSON.stringify(states)}.map(s => Kai.frame(s, 'idle', 0))`;

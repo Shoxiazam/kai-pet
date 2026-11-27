@@ -91,6 +91,7 @@ def test_dances_only_to_steady_sound(pet, monkeypatch):
     n = pet_module.MUSIC_SAMPLES
     levels = iter([0.3] * 10 + [0.0] * (n - 10) + [0.2] * n)
     monkeypatch.setattr(pet_module, "audio_peak", lambda: next(levels))
+    pet._apps = {"spotify.exe"}                           # звучит плеер (раньше тест зависел от того, что играет на ПК)
     for _ in range(n):
         pet._listen()
     assert not pet.music                                  # короткий «дзынь» — не музыка
@@ -445,11 +446,12 @@ def test_every_mood_has_real_dances_and_they_rotate():
 
 def test_dance_follows_style(pet, monkeypatch):
     monkeypatch.setattr(pet_module, "audio_peak", lambda: 0.3)
+    pet._apps = {"spotify.exe"}
     pet._media_title = "Chill piano - YouTube"
     for _ in range(pet_module.MUSIC_SAMPLES):
         pet._listen()
     calm = pet.dance_style
-    assert pet.music and pet.music_mood == "calm" and calm in ("sway", "waltz") and pet.current() == calm
+    assert pet.music and pet.music_mood == "calm" and calm in ("sway", "waltz", "tailwag") and pet.current() == calm
     pet._media_title = "Rock radio"
     pet._listen()
     assert pet.dance_style == calm                         # не дёргается: пересматривает раз в 15 с

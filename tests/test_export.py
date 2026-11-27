@@ -21,8 +21,10 @@ def test_command_runs_module_from_sources_and_flag_from_exe(monkeypatch):
 def test_real_export_draws_every_animation(tmp_path):
     export.export({"kind": "bunny", "color": "mint", "acc": ["hat"]}, tmp_path)
     anims = {d.name for d in (tmp_path / "frames").iterdir()}
-    assert {"idle", "wave", "holdL", "holdR", "highR", "spin"} <= anims
-    assert len(list((tmp_path / "frames" / "idle").glob("*.png"))) == 48
+    assert {"idle", "wave", "holdL", "holdR", "highR", "spin", "tailwag", "jelly", "twist"} <= anims
+    assert len(list((tmp_path / "frames" / "idle").glob("*.png"))) == 96       # 4 секунды спокойного дыхания
+    assert (tmp_path / "frames" / "robot" / "fps.txt").read_text() == "12"     # своя скорость у анимации
+    assert len(list((tmp_path / "moods" / "calm").glob("*.png"))) == 36
     assert (tmp_path / "moods" / "curious").is_dir() and (tmp_path / "look").is_dir()
     png = (tmp_path / "frames" / "idle" / "idle_000.png").read_bytes()
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 2000
