@@ -111,23 +111,29 @@ def test_status_flow(pet):
     assert pet.current() == "proud"
 
 
+def _play_for(pet, seconds: float) -> None:
+    """Кадры идут по часам: «прошло seconds секунд» — сдвигаем начало анимации и тикаем."""
+    pet._tick()
+    pet._anim_t0 -= seconds
+    pet._tick()
+
+
 def test_fail_then_back_to_background(pet):
     pet.failed()
     pet.done("Не вышло")
     assert pet.current() == "fail"
-    for _ in range(len(pet._frames("fail")[0]) + 1):
-        pet._tick()
+    frames, fps = pet._frames("fail")
+    _play_for(pet, len(frames) / fps + 0.01)
     assert pet.current() == "idle"
 
 
 def test_gesture_repeats(pet):
     pet.gesture("heart", 2)
-    n = len(pet._frames("heart")[0])
-    for _ in range(n + 1):
-        pet._tick()
-    assert pet.current() == "heart"
-    for _ in range(n):
-        pet._tick()
+    frames, fps = pet._frames("heart")
+    once = len(frames) / fps
+    _play_for(pet, once + 0.01)
+    assert pet.current() == "heart"                       # второй раз
+    _play_for(pet, once + 0.01)
     assert pet.current() == "idle"
 
 
@@ -302,3 +308,15 @@ def test_frames_play_at_their_own_speed(pet):
     files, fps = pet._files("robot")
     assert files and fps == 12                             # робот — 12 к/с, как задумано в kai.js
     assert pet._files("robot") is pet._files("robot")      # диск не перечитывается на каждом кадре
+
+
+def test_frames_blend_smoothly_between_neighbours(pet):
+    """Между соседними кадрами — смешивание: картинка меняется плавно, а не скачком."""
+    pet._tick()
+    frames, fps = pet._frames(pet.shown)
+    pet._anim_t0 = pet_module.time.monotonic() - 2.5 / fps       # ровно между 2-м и 3-м кадром
+    pet._tick()
+    assert pet._pix is frames[2] and pet._next_pix is frames[3] and 0.4 < pet._mix < 0.6
+    img = pet._composite()
+    assert img is not None and not img.isNull()
+    assert pet_module.frame_ms() <= 17                             # не реже 60 раз в секунду

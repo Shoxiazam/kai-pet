@@ -86,7 +86,30 @@ _MOOD_RX = [(m, re.compile(rx)) for m, rx in _MOOD_WORDS]
 SIGN_RECT = (44, 194, 168, 42)   # где писать на табличке: x, y, ширина, высота в кадре 256 (character/kai.js, SIGN)
 SIGN_MAX = 60
 NEWEST_ANIM = "tailwag"  # в образе нет этих кадров — нарисован старой версией, перерисовать
-FADE_S, LOOK_FADE_S = 0.14, 0.09   # мягкий переход между анимациями и между направлениями взгляда
+FADE_S, LOOK_FADE_S = 0.18, 0.14   # мягкий переход между анимациями и между направлениями взгляда
+MAX_HZ = 144                       # рисуем с частотой экрана, но не чаще
+
+
+def mix_into(buf, a, b, k: float):
+    """(1−k)·A + k·B в буфер buf (QImage нужного размера): честное смешивание без «двойного» силуэта."""
+    buf.setDevicePixelRatio(a.devicePixelRatio())
+    buf.fill(0)
+    p = QPainter(buf)
+    p.setCompositionMode(QPainter.CompositionMode_Source)
+    p.setOpacity(1 - k)
+    (p.drawImage if isinstance(a, QImage) else p.drawPixmap)(0, 0, a)
+    p.setCompositionMode(QPainter.CompositionMode_Plus)
+    p.setOpacity(k)
+    (p.drawImage if isinstance(b, QImage) else p.drawPixmap)(0, 0, b)
+    p.end()
+    return buf
+
+
+def frame_ms() -> int:
+    """Интервал отрисовки под экран: 144 Гц — 7 мс, 60 Гц — 16 мс."""
+    screen = QGuiApplication.primaryScreen()
+    hz = screen.refreshRate() if screen else 60
+    return max(7, round(1000 / min(MAX_HZ, hz if hz and hz > 20 else 60)))
 GLIDE = 0.35                       # за кадр Кай проходит такую долю пути до окна, за которое держится
 # Сам меняет настроение, когда ничего не происходит: (эмоция, вес). Днём после двух — иногда сонный.
 DRIFT_MOODS = (("idle", 5), ("curious", 2), ("playful", 2), ("calm", 2), ("supportive", 1), ("proud", 1),
@@ -1123,6 +1146,11 @@ class Pet(QWidget):
         self._glide.timeout.connect(self._glide_step)
         self._drift = ("idle", time.monotonic() + random.uniform(*DRIFT_EVERY_S))   # настроение «само по себе»
         self._decoding: dict = {}                         # набор кадров → задача фонового чтения
+        self._anim_t0 = time.monotonic()                  # когда началась текущая анимация: кадр — по часам
+        self._next_pix, self._mix = None, 0.0             # следующий кадр и доля смешивания с ним
+        self._blend_img: QImage | None = None             # буфер смешивания соседних кадров
+        self._fade_img: QImage | None = None              # буфер перехода между анимациями
+        self._drawn_key = None
         self._media_title = ""                            # последний ролик/трек, который был впереди
         self._pin: dict | None = None                     # окно, за которое Кай держится, и место на нём
         self._pin_hid = False                             # спрятался, потому что окно свернули
@@ -1180,7 +1208,7 @@ class Pet(QWidget):
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.PreciseTimer)   # ровные кадры: обычный таймер Windows дрожит на ±15 мс
         self._timer.timeout.connect(self._tick)
-        self._timer.start(1000 // 24)
+        self._timer.start(frame_ms())               # с частотой экрана: 144 Гц на вашем ноутбуке
         self._watch = QTimer(self)
         self._watch.timeout.connect(self._observe)
         self._watch.start(2000)
@@ -1571,6 +1599,7 @@ class Pet(QWidget):
 
     def play(self, anim: str, times: int = 1) -> None:
         self.once, self.frame, self.repeat = anim, 0, times - 1
+        self._anim_t0 = time.monotonic()            # жест — с первого кадра, даже если он уже шёл
 
     def gesture(self, name: str, times: int = 2) -> None:
         """Жест (анимация) или эмоция на несколько секунд."""
@@ -1862,35 +1891,66 @@ class Pet(QWidget):
         self._maybe_chase()
         name = self.current()
         if name != self.shown and self._frames_soon(name) is None:
-            self._timer.setInterval(16)              # набор читается в фоне — держим кадр и скоро проверим
-            return
+            if self._fade_from is not None:
+                self.update()
+            return                                   # набор читается в фоне — держим кадр
+        now = time.monotonic()
         if name != self.shown:
             if self._pix is not None and self.shown:      # мягкий переход вместо резкой смены картинки
-                self._fade_from, self._fade_at = self._pix, time.monotonic()
+                self._fade_from, self._fade_at = self._snapshot(), now
                 self._fade_s = LOOK_FADE_S if name.startswith("look_") and self.shown.startswith("look_") else FADE_S
-                self._fade.start()
-            self.shown, self.frame = name, 0
+            self.shown, self.frame, self._anim_t0 = name, 0, now
         frames, fps = self._frames(name)
-        if self.frame >= len(frames):
-            self.frame = 0
-            if self.once and self.repeat > 0:   # жест — ещё раз
+        n = len(frames)
+        pos = (now - self._anim_t0) * fps            # кадр — по часам: тики могут опаздывать, движение — нет
+        if pos >= n:
+            if self.once and self.repeat > 0:        # жест — ещё раз
                 self.repeat -= 1
-            elif self.once:         # разовая реакция доиграла — к фону
+                self._anim_t0 += n / fps
+                pos -= n
+            elif self.once:                          # разовая реакция доиграла — к фону
                 self.once = None
+                if self._pix is not None:
+                    self._fade_from, self._fade_at, self._fade_s = self._snapshot(), now, FADE_S
                 self.shown = name = self.current()
+                self._anim_t0, pos = now, 0.0
                 frames, fps = self._frames(name)
-        pix = frames[self.frame]
-        self.frame += 1
-        self._timer.setInterval(1000 // fps)
-        if pix is not self._pix:                 # кадр тот же (взгляд — одна картинка) — окно не перерисовываем
-            self._pix = pix
+                n = len(frames)
+            else:                                    # фон и танцы идут по кругу
+                pos %= n
+                self._anim_t0 = now - pos / fps
+        i = min(int(pos), n - 1)
+        self.frame = i + 1
+        last = self.once is not None and i + 1 >= n   # жест на последнем кадре — не смешиваем с первым
+        nxt = frames[(i + 1) % n] if n > 1 and not last else frames[i]
+        mix = pos - int(pos) if nxt is not frames[i] else 0.0
+        self._pix, self._next_pix, self._mix = frames[i], nxt, mix
+        fading = self._fade_from is not None
+        if fading and now - self._fade_at >= self._fade_s:
+            self._fade_from = None
+        key = (id(frames[i]), id(nxt), round(mix, 2))
+        if key != self._drawn_key or fading:       # ничего не изменилось (взгляд — одна картинка) — не рисуем
+            self._drawn_key = key
             self.update()
 
+    def _composite(self) -> QImage | QPixmap | None:
+        """Текущая картинка с учётом смешивания двух кадров: (1−k)·A + k·B, без «двойного» силуэта."""
+        a, b, k = self._pix, self._next_pix, self._mix
+        if a is None or b is None or b is a or k < 0.02:
+            return a
+        if k > 0.98:
+            return b
+        if self._blend_img is None or self._blend_img.size() != a.size():
+            self._blend_img = QImage(a.size(), QImage.Format_ARGB32_Premultiplied)
+        return mix_into(self._blend_img, a, b, k)
+
+    def _snapshot(self):
+        """Что видно сейчас — копией: буфер смешивания перепишется следующим кадром."""
+        cur = self._composite()
+        return cur.copy() if isinstance(cur, QImage) else cur
+
     def _fade_step(self) -> None:
-        if self._fade_from is None or time.monotonic() - self._fade_at >= self._fade_s:
-            self._fade_from = None
-            self._fade.stop()
-        self.update()
+        self._fade.stop()                            # переходы теперь ведёт сам _tick с частотой экрана
 
     def _scan_audio(self) -> None:
         """Какие программы звучат — в фоновом потоке: перебор аудиосессий бывает медленным и дёргал бы Кая."""
@@ -1981,15 +2041,17 @@ class Pet(QWidget):
             p.rotate(self.angle)
             p.scale(k, k)
             p.translate(-half, -half)
-        if self._fade_from is not None:
+        cur = self._composite()
+        draw = p.drawImage if isinstance(cur, QImage) else p.drawPixmap
+        old = self._fade_from
+        if old is not None and cur is not None:
             k = min(1.0, (time.monotonic() - self._fade_at) / self._fade_s)
-            p.setOpacity(1 - k * k)
-            p.drawPixmap(0, 0, self._fade_from)
-            p.setOpacity(k)
-            p.drawPixmap(0, 0, self._pix)
-            p.setOpacity(1)
-        else:
-            p.drawPixmap(0, 0, self._pix)
+            k = k * k * (3 - 2 * k)                 # мягкий старт и конец перехода
+            if self._fade_img is None or self._fade_img.size() != cur.size():
+                self._fade_img = QImage(cur.size(), QImage.Format_ARGB32_Premultiplied)
+            p.drawImage(0, 0, mix_into(self._fade_img, old, cur, k))
+        elif cur is not None:
+            draw(0, 0, cur)
         if self.seasonal:
             kind = holiday(datetime.date.today(), self.cfg.birthday)
             if kind:
@@ -2058,7 +2120,7 @@ class Pet(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         if hasattr(self, "_timer") and not self._timer.isActive():
-            self._timer.start(1000 // 24)
+            self._timer.start(frame_ms())
         if hasattr(self, "_ear") and not self._ear.isActive():
             self._ear.start(EAR_MS)
 
