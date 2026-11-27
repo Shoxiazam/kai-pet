@@ -90,17 +90,27 @@ FADE_S, LOOK_FADE_S = 0.18, 0.14   # мягкий переход между ан
 MAX_HZ = 144                       # рисуем с частотой экрана, но не чаще
 
 
+_mix_tmp: list = [None]
+
+
 def mix_into(buf, a, b, k: float):
-    """(1−k)·A + k·B в буфер buf (QImage нужного размера): честное смешивание без «двойного» силуэта."""
-    buf.setDevicePixelRatio(a.devicePixelRatio())
-    buf.fill(0)
+    """(1−k)·A + k·B в буфер buf (QImage нужного размера): честное смешивание без провала яркости.
+    Каждый кадр сначала берётся со своей долей на прозрачном фоне, потом доли просто складываются:
+    режим Plus с полупрозрачностью в Qt считает иначе, и в середине Кай бледнел на четверть — «моргал»."""
+    dpr = a.devicePixelRatio()
+    tmp = _mix_tmp[0]
+    if tmp is None or tmp.size() != buf.size():
+        tmp = _mix_tmp[0] = QImage(buf.size(), QImage.Format_ARGB32_Premultiplied)
+    for img, part, src in ((buf, 1 - k, a), (tmp, k, b)):
+        img.setDevicePixelRatio(dpr)
+        img.fill(0)
+        p = QPainter(img)
+        p.setOpacity(part)
+        (p.drawImage if isinstance(src, QImage) else p.drawPixmap)(0, 0, src)
+        p.end()
     p = QPainter(buf)
-    p.setCompositionMode(QPainter.CompositionMode_Source)
-    p.setOpacity(1 - k)
-    (p.drawImage if isinstance(a, QImage) else p.drawPixmap)(0, 0, a)
     p.setCompositionMode(QPainter.CompositionMode_Plus)
-    p.setOpacity(k)
-    (p.drawImage if isinstance(b, QImage) else p.drawPixmap)(0, 0, b)
+    p.drawImage(0, 0, tmp)
     p.end()
     return buf
 

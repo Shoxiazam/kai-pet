@@ -320,3 +320,14 @@ def test_frames_blend_smoothly_between_neighbours(pet):
     img = pet._composite()
     assert img is not None and not img.isNull()
     assert pet_module.frame_ms() <= 17                             # не реже 60 раз в секунду
+
+
+def test_blend_keeps_full_brightness():
+    """Регресс: смешивание соседних кадров не должно делать Кая бледнее (было −25% — «моргал»)."""
+    from PySide6.QtGui import QColor, QImage, QPixmap
+    from kai_pet.pet import mix_into
+    a = QPixmap(8, 8)
+    a.fill(QColor(200, 120, 90, 255))
+    buf = QImage(8, 8, QImage.Format_ARGB32_Premultiplied)
+    for k in (0.1, 0.3, 0.5, 0.7, 0.9):
+        assert mix_into(buf, a, a, k).pixelColor(4, 4).alpha() >= 253
