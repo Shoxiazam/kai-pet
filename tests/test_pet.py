@@ -345,3 +345,13 @@ def test_hidden_kai_keeps_quiet(pet):
     pet.hide()
     pet.speak("Пора размяться!")
     assert not pet.bubble.isVisible()
+
+
+def test_kai_sings_along_when_a_line_is_playing(pet, monkeypatch):
+    """Под музыку: звучит строка песни — подпевает, между строками — танцует."""
+    monkeypatch.setattr(pet, "_cursor", lambda: QPoint(-5000, -5000))
+    pet.music = True
+    assert pet.current() in pet_module.DANCES
+    pet.singing = True
+    assert pet.current() == "sing"
+    pet.music = pet.singing = False

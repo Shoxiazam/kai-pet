@@ -404,6 +404,13 @@ const ANIMS = {
     p.tail = 20 + 25 * s; p.tilt += 4 * Math.sin(TAU * t); p.earL += 3 * s; p.sy *= 1 + 0.015 * s;
     return p;
   } },
+  sing: { ru: 'Подпевает', frames: 24, fps: 24, state: 'neutral', fn: (p, t) => {
+    const s = Math.sin(TAU * t), word = Math.abs(Math.sin(3 * Math.PI * t));   // три «слога» в секунду
+    Object.assign(p, { eyeL: 'happy', eyeR: 'happy', mouth: 'o', mouthOpen: 0.15 + 0.85 * word, blush: 0.75,
+      armL: 18 + 10 * s, armR: 18 - 10 * s, tail: 14 + 10 * s, curl: 0.85 });
+    p.rot += 3 * s; p.tilt += 6 * s; p.y -= 1.5 * word; p.sy *= 1 + 0.02 * word;
+    return p;
+  } },
   robot: { ru: 'Танец робота', frames: 25, fps: 12, state: 'neutral', fn: (p, t) => {
     // резкие позы; последняя повторяет первую — цикл без шва
     const P = [{ armL: 90, armR: 0, tilt: -8, look: [-0.6, 0] }, { armL: 0, armR: 90, tilt: 8, look: [0.6, 0] },

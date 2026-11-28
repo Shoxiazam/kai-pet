@@ -85,7 +85,7 @@ _MOOD_WORDS = [
 _MOOD_RX = [(m, re.compile(rx)) for m, rx in _MOOD_WORDS]
 SIGN_RECT = (44, 194, 168, 42)   # где писать на табличке: x, y, ширина, высота в кадре 256 (character/kai.js, SIGN)
 SIGN_MAX = 60
-NEWEST_ANIM = "tailwag"  # в образе нет этих кадров — нарисован старой версией, перерисовать
+NEWEST_ANIM = "sing"     # в образе нет этих кадров — нарисован старой версией, перерисовать
 FADE_S, LOOK_FADE_S = 0.18, 0.14   # мягкий переход между анимациями и между направлениями взгляда
 MAX_HZ = 144                       # рисуем с частотой экрана, но не чаще
 
@@ -1198,6 +1198,7 @@ class Pet(QWidget):
         self._mac_track, self._mac_asking = "", False         # Mac: что играет в Spotify / «Музыке»
         self.shown = ""
         self.music = False
+        self.singing = False                  # звучит строка песни (знает остров агента) — Кай подпевает
         self._peaks: collections.deque = collections.deque(maxlen=MUSIC_SAMPLES)
         self._stroke = [0.0, 0.0, None]                       # длина поглаживания, когда последнее движение, где
         self._last_pet_friend = 0.0
@@ -1794,6 +1795,8 @@ class Pet(QWidget):
         if look and (not self.music or look == "curious"):
             return look                        # под музыку танцует, а не следит за курсором (если он не на Кае)
         if self.music:
+            if self.singing and self._has("sing"):
+                return "sing"                  # звучит строка песни — подпевает
             return self.dance_style if self._has(self.dance_style) else "groove"
         if self._idle_s() > self.cfg.sleep_after_min * 60:
             return "bed" if self._has("bed") else "sleepy"   # уходит спать в кроватку
