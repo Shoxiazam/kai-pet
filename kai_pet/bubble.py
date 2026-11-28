@@ -26,6 +26,7 @@ class Bubble(QWidget):
         keep_visible(self)
         self.asking = False
         self.anchor = QRect()
+        self.can_show = lambda: True        # Кай спрятан — реплики не всплывают сами по себе
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setStyleSheet(_STYLE)
@@ -65,7 +66,7 @@ class Bubble(QWidget):
     # --- слоты ---
     def say(self, text: str, hide_after_ms: int = 12000) -> None:
         """Реплика. Вопрос «да или нет» она не перебивает."""
-        if self.asking or not text.strip():
+        if self.asking or not text.strip() or not self.can_show():
             return
         self._buttons(False)
         self._show(text.strip())

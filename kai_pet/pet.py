@@ -1192,6 +1192,8 @@ class Pet(QWidget):
         self.heard = ""
         self.flash: tuple[str, float] | None = None          # эмоция ненадолго: (имя, до какого момента)
         self.bubble = Bubble()
+        self._hidden_by_user = False
+        self.bubble.can_show = lambda: not self._hidden_by_user   # спрятали Кая — и облачко молчит
         self.partner_anim: str | None = None                  # что Кай делает вместе с другом (friend.Friends)
         self._mac_track, self._mac_asking = "", False         # Mac: что играет в Spotify / «Музыке»
         self.shown = ""
@@ -1568,7 +1570,7 @@ class Pet(QWidget):
     def speak(self, text: str, hide_after_ms: int = 8000) -> None:
         """Реплика самого Кая: облачко и «мяу-голос» (короткое бормотание по длине фразы)."""
         self.bubble.say(text, hide_after_ms)
-        if text.strip() and not self.bubble.asking:
+        if text.strip() and not self.bubble.asking and not self._hidden_by_user:
             self._sound("chirp1" if len(text) < 25 else "chirp2" if len(text) < 60 else "chirp3")
 
     def say(self, text: str, hide_after_ms: int = 12000) -> None:
@@ -2122,6 +2124,7 @@ class Pet(QWidget):
 
     def hideEvent(self, event):
         super().hideEvent(event)
+        self._hidden_by_user = True
         self.bubble.hide()
         for t in ("_timer", "_ear"):               # спрятан — не рисуем кадры и не слушаем звук зря
             if hasattr(self, t):
@@ -2129,6 +2132,7 @@ class Pet(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._hidden_by_user = False
         if hasattr(self, "_timer") and not self._timer.isActive():
             self._timer.start(frame_ms())
         if hasattr(self, "_ear") and not self._ear.isActive():

@@ -334,3 +334,14 @@ def test_blend_keeps_full_brightness():
     buf = QImage(8, 8, QImage.Format_ARGB32_Premultiplied)
     for k in (0.1, 0.3, 0.5, 0.7, 0.9):
         assert mix_into(buf, a, a, k).pixelColor(4, 4).alpha() >= 253
+
+
+def test_hidden_kai_keeps_quiet(pet):
+    """Кая спрятали — его подсказки и реплики не всплывают облачком на пустом месте."""
+    pet.show()
+    pet.speak("Пора размяться!")
+    assert pet.bubble.isVisible()
+    pet.bubble.hide()
+    pet.hide()
+    pet.speak("Пора размяться!")
+    assert not pet.bubble.isVisible()
