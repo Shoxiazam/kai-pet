@@ -1956,6 +1956,16 @@ class Pet(QWidget):
             self._blend_img = QImage(a.size(), QImage.Format_ARGB32_Premultiplied)
         return mix_into(self._blend_img, a, b, k)
 
+    def _draw_frames(self, p: QPainter) -> None:
+        """Соседние кадры — прямо на окно: текущий целиком, следующий поверх с долей k. Без буферов: кадры
+        отличаются на доли пикселя, разницы с «честным» смешиванием не видно, а работы в разы меньше."""
+        a, b, k = self._pix, self._next_pix, self._mix
+        p.drawPixmap(0, 0, a)
+        if b is not None and b is not a and k > 0.02:
+            p.setOpacity(k)
+            p.drawPixmap(0, 0, b)
+            p.setOpacity(1)
+
     def _snapshot(self):
         """Что видно сейчас — копией: буфер смешивания перепишется следующим кадром."""
         cur = self._composite()
@@ -2062,8 +2072,8 @@ class Pet(QWidget):
             if self._fade_img is None or self._fade_img.size() != cur.size():
                 self._fade_img = QImage(cur.size(), QImage.Format_ARGB32_Premultiplied)
             p.drawImage(0, 0, mix_into(self._fade_img, old, cur, k))
-        elif cur is not None:
-            draw(0, 0, cur)
+        elif self._pix is not None:
+            self._draw_frames(p)                    # обычный кадр — дёшево, без промежуточных картинок
         if self.seasonal:
             kind = holiday(datetime.date.today(), self.cfg.birthday)
             if kind:
